@@ -3,6 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import "dotenv/config";
 import { chromium, request as playwrightRequest } from "playwright";
 
 const START_URL = "https://start.unikum.net";
@@ -11,16 +12,27 @@ const PROFILE_DIR = path.join(ROOT_DIR, ".playwright-profile");
 const DOWNLOADS_DIR = path.join(ROOT_DIR, "downloads");
 const SESSION_FILE = path.join(ROOT_DIR, ".session.json");
 const REGISTRY_FILE = path.join(DOWNLOADS_DIR, "download-registry.json");
-const TAGE_SPECIFIC_DIR = "tage-specific";
-const CLASS_UPDATES_DIR = "class-updates";
-const PRESCHOOL_LATITUDE = 56.721368137072794;
-const PRESCHOOL_LONGITUDE = 16.30901242970846;
-const PRESCHOOL_LOCATION_NAME = "Tages forskola";
+const CHILD_NAME = (process.env.UNIKUM_CHILD_NAME || "Child").trim();
+const CHILD_SLUG = sanitizeSegment(process.env.UNIKUM_CHILD_SLUG || CHILD_NAME, "child");
+const CHILD_SPECIFIC_DIR = sanitizeSegment(process.env.UNIKUM_CHILD_SPECIFIC_DIR || "child-specific", "child-specific");
+const CLASS_UPDATES_DIR = sanitizeSegment(process.env.UNIKUM_CLASS_UPDATES_DIR || "class-updates", "class-updates");
+const LOCATION_LATITUDE = parseOptionalNumber(process.env.UNIKUM_LOCATION_LATITUDE);
+const LOCATION_LONGITUDE = parseOptionalNumber(process.env.UNIKUM_LOCATION_LONGITUDE);
+const LOCATION_NAME = (process.env.UNIKUM_LOCATION_NAME || "").trim();
 
 function sanitizeSegment(value, fallback = "file") {
   const normalized = (value || "").trim().replace(/\s+/g, "-").toLowerCase();
   const safe = normalized.replace(/[^a-z0-9._-]/g, "").replace(/-+/g, "-");
   return safe || fallback;
+}
+
+function parseOptionalNumber(value) {
+  if (value == null || String(value).trim() === "") {
+    return null;
+  }
+
+  const parsed = Number.parseFloat(String(value));
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function escapeXml(value) {
@@ -136,7 +148,7 @@ function inferEffectiveDate(rawPost) {
 }
 
 function detectPostCategory(rawPost) {
-  return parseWeekTitle(rawPost.title) ? CLASS_UPDATES_DIR : TAGE_SPECIFIC_DIR;
+  return parseWeekTitle(rawPost.title) ? CLASS_UPDATES_DIR : CHILD_SPECIFIC_DIR;
 }
 
 function buildApproximateImageDate(publishedValue, index) {
@@ -152,7 +164,7 @@ function buildImageBaseName(blogPost, figure, index, extension) {
     ? publishedDate.toISOString().slice(0, 10)
     : "unknown-date";
   const sequence = String(index + 1).padStart(2, "0");
-  const subjectSegment = blogPost.category === TAGE_SPECIFIC_DIR ? "tage-lindehoff" : "class-update";
+  const subjectSegment = blogPost.category === CHILD_SPECIFIC_DIR ? CHILD_SLUG : "class-update";
   const titleSegment = sanitizeSegment(blogPost.title, `blogpost-${blogPost.blogId}`);
   const captionSegment = sanitizeSegment(figure.caption, "photo");
   return `${dateSegment}-${subjectSegment}-${titleSegment}-${sequence}-${captionSegment}${extension}`;
@@ -301,6 +313,16 @@ function buildXmpSidecarContent({ blogPost, figure, filename, approximateDate })
   const exifDate = formatExifDate(approximateDate);
   const description = figure.caption || blogPost.summary || `Unikum larlogg: ${blogPost.title}`;
   const title = `${blogPost.title} ${String(figure.sequence).padStart(2, "0")}`;
+  const optionalLocationFields = [];
+
+  if (LOCATION_LATITUDE != null && LOCATION_LONGITUDE != null) {
+    optionalLocationFields.push(`      <exif:GPSLatitude>${LOCATION_LATITUDE}</exif:GPSLatitude>`);
+    optionalLocationFields.push(`      <exif:GPSLongitude>${LOCATION_LONGITUDE}</exif:GPSLongitude>`);
+  }
+
+  if (LOCATION_NAME) {
+    optionalLocationFields.push(`      <xmp:Label>${escapeXml(LOCATION_NAME)}</xmp:Label>`);
+  }
 
   return `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
@@ -324,10 +346,7 @@ function buildXmpSidecarContent({ blogPost, figure, filename, approximateDate })
       <photoshop:DateCreated>${escapeXml(isoDate)}</photoshop:DateCreated>
       <xmp:CreateDate>${escapeXml(isoDate)}</xmp:CreateDate>
       <exif:DateTimeOriginal>${escapeXml(exifDate)}</exif:DateTimeOriginal>
-      <exif:GPSLatitude>${PRESCHOOL_LATITUDE}</exif:GPSLatitude>
-      <exif:GPSLongitude>${PRESCHOOL_LONGITUDE}</exif:GPSLongitude>
-      <xmp:MetadataDate>${escapeXml(new Date().toISOString())}</xmp:MetadataDate>
-      <xmp:Label>${escapeXml(PRESCHOOL_LOCATION_NAME)}</xmp:Label>
+${optionalLocationFields.join("\n")}${optionalLocationFields.length ? "\n" : ""}      <xmp:MetadataDate>${escapeXml(new Date().toISOString())}</xmp:MetadataDate>
       <xmp:Nickname>${escapeXml(filename)}</xmp:Nickname>
     </rdf:Description>
   </rdf:RDF>
@@ -471,8 +490,9 @@ async function downloadBlogPost(context, blogPost, registry) {
         contentType,
         approximateDate: approximateDate.toISOString(),
         sidecar: path.basename(sidecarPath),
-        latitude: PRESCHOOL_LATITUDE,
-        longitude: PRESCHOOL_LONGITUDE
+        latitude: LOCATION_LATITUDE,
+        longitude: LOCATION_LONGITUDE,
+        childName: CHILD_NAME
       });
       console.log(`Saved ${filename}`);
     }
