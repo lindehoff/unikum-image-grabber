@@ -1,0 +1,6 @@
+.DS_Store
+.vscode/
+node_modules/
+downloads/
+.playwright-profile/
+.session.json

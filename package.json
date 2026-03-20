@@ -1,0 +1,12 @@
+{
+  "name": "unikum-image-grabber",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "download": "node src/download-images.js"
+  },
+  "dependencies": {
+    "playwright": "^1.53.0"
+  }
+}
